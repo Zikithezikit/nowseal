@@ -8,12 +8,10 @@ ESP-NOW can encrypt too, but you have to put the same keys on every board yourse
 
 ## Use it
 
-You need ESP-IDF 6.1 or later. Add this to `idf_component.yml` in your `main` folder:
+You need ESP-IDF 6.1 or later. Clone nowseal into the `components` folder of your project:
 
-```yaml
-dependencies:
-  nowseal:
-    git: https://github.com/Zikithezikit/nowseal.git
+```bash
+git clone https://github.com/Zikithezikit/nowseal.git components/nowseal
 ```
 
 ```c
@@ -41,7 +39,7 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 ```
 
-After the first `idf.py build` the script that writes the list is `managed_components/nowseal/tools/provision.py`. It does not work on a board that has flash encryption on, and nowseal has not been tested with flash encryption.
+The script that writes the list is `components/nowseal/tools/provision.py`. It does not work on a board that has flash encryption on, and nowseal has not been tested with flash encryption.
 
 The rest of the API is in [nowseal.h](include/nowseal.h), and the settings are under `idf.py menuconfig`.
 

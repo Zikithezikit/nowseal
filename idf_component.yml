@@ -1,0 +1,15 @@
+version: "0.1.0"
+description: Encrypted, authenticated messages between ESP32 boards, without an access point
+url: https://github.com/Zikithezikit/nowseal
+license: MIT
+targets: [esp32, esp32s2, esp32s3, esp32c2, esp32c3, esp32c5, esp32c6, esp32c61]
+files:
+  use_gitignore: true
+  exclude:
+    - .clang-format
+    - .gitignore
+    - docs/**/*
+    - tests/**/*
+dependencies:
+  idf: ">=6.1"
+  espressif/libsodium: "^1.0.20"

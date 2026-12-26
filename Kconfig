@@ -1,0 +1,114 @@
+menu "nowseal"
+
+    choice NOWSEAL_IDENTITY
+        prompt "Identity strength"
+        default NOWSEAL_IDENTITY_768
+        help
+            ML-KEM parameter set of the permanent key pairs. It must be the same on every device of the
+            network. Changing it changes every public key, so all peer lists must be written again.
+
+        config NOWSEAL_IDENTITY_512
+            bool "ML-KEM-512"
+        config NOWSEAL_IDENTITY_768
+            bool "ML-KEM-768"
+        config NOWSEAL_IDENTITY_1024
+            bool "ML-KEM-1024"
+    endchoice
+
+    choice NOWSEAL_SESSION
+        prompt "Session strength"
+        default NOWSEAL_SESSION_768
+        help
+            ML-KEM parameter set of the temporary key pair that is made for each session this device opens.
+            Use the identity strength if possible: the firmware then contains one parameter set, not two.
+
+        config NOWSEAL_SESSION_512
+            bool "ML-KEM-512"
+        config NOWSEAL_SESSION_768
+            bool "ML-KEM-768"
+        config NOWSEAL_SESSION_1024
+            bool "ML-KEM-1024"
+    endchoice
+
+    menu "Accepted session strengths"
+
+        config NOWSEAL_ACCEPT_512
+            bool "ML-KEM-512"
+            default y if NOWSEAL_SESSION_512
+            help
+                Accept sessions that another device opens with this set. Every accepted set adds its code
+                to the firmware. A request for a set that is not accepted gets no answer.
+
+        config NOWSEAL_ACCEPT_768
+            bool "ML-KEM-768"
+            default y if NOWSEAL_SESSION_768
+            help
+                Accept sessions that another device opens with this set. Every accepted set adds its code
+                to the firmware. A request for a set that is not accepted gets no answer.
+
+        config NOWSEAL_ACCEPT_1024
+            bool "ML-KEM-1024"
+            default y if NOWSEAL_SESSION_1024
+            help
+                Accept sessions that another device opens with this set. Every accepted set adds its code
+                to the firmware. A request for a set that is not accepted gets no answer.
+
+    endmenu
+
+    # Parameter sets to compile.
+    config NOWSEAL_MLKEM_512
+        bool
+        default y if NOWSEAL_IDENTITY_512 || NOWSEAL_SESSION_512 || NOWSEAL_ACCEPT_512
+
+    config NOWSEAL_MLKEM_768
+        bool
+        default y if NOWSEAL_IDENTITY_768 || NOWSEAL_SESSION_768 || NOWSEAL_ACCEPT_768
+
+    config NOWSEAL_MLKEM_1024
+        bool
+        default y if NOWSEAL_IDENTITY_1024 || NOWSEAL_SESSION_1024 || NOWSEAL_ACCEPT_1024
+
+    choice NOWSEAL_MLKEM_MEMORY
+        prompt "ML-KEM working memory"
+        default NOWSEAL_MLKEM_HEAP
+        help
+            Where ML-KEM keeps its large buffers while it works. The heap needs a much smaller task stack.
+
+        config NOWSEAL_MLKEM_HEAP
+            bool "Internal heap"
+        config NOWSEAL_MLKEM_STACK
+            bool "Stack"
+    endchoice
+
+    config NOWSEAL_WIFI_CHANNEL
+        int "Wi-Fi channel"
+        range 1 13
+        default 1
+        help
+            All devices of a network must use the same channel. This is used only when nowseal starts Wi-Fi.
+            An application that starts Wi-Fi itself has to set the channel.
+
+    config NOWSEAL_VENDOR_ID
+        hex "Vendor ID of the radio frames"
+        range 0x000000 0xFFFFFF
+        default 0x024E53
+        help
+            24-bit identifier that marks nowseal frames. It must be the same on every device of the network.
+            The default is a placeholder that is not registered with the IEEE. Set your own OUI or CID before
+            you ship a product, and do not use Espressif's.
+
+    config NOWSEAL_SWAP_INTERVAL
+        int "Key swap interval (seconds)"
+        range 60 4000000
+        default 3600
+        help
+            Age at which the keys of an open session are replaced.
+
+    config NOWSEAL_PING_INTERVAL
+        int "Ping interval (seconds)"
+        range 1 86400
+        default 30
+        help
+            Silence after which a device checks that its peer is still there.
+
+endmenu

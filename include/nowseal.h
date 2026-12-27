@@ -69,6 +69,28 @@ esp_err_t nowseal_swap_keys(const uint8_t mac[6]);
 // Copies up to *count peer addresses and sets *count to the number of peers on the list.
 esp_err_t nowseal_get_peers(uint8_t macs[][6], size_t *count);
 
+// Why a received message was dropped. A few drops are normal when frames are lost and sent again.
+typedef enum {
+    NOWSEAL_DROP_MALFORMED,       // not a valid nowseal message
+    NOWSEAL_DROP_UNKNOWN_SENDER,  // the address is not on the peer list
+    NOWSEAL_DROP_WRONG_KEY,       // the key does not match the peer list, so the list may be out of date
+    NOWSEAL_DROP_WRONG_SUITE,     // an ML-KEM strength that this device does not accept
+    NOWSEAL_DROP_BAD_COOKIE,      // a Hello without a valid cookie
+    NOWSEAL_DROP_BAD_TAG,         // changed, or sealed with other keys
+    NOWSEAL_DROP_REPEATED,        // received before, or too old to tell
+    NOWSEAL_DROP_UNEXPECTED,      // for a session that is not open, or an answer that nobody waits for
+    NOWSEAL_DROP_EARLY,           // a reliable message before its turn. The peer sends it again
+    NOWSEAL_DROP_BUSY,            // another handshake goes first, or there were too many
+    NOWSEAL_DROP_NO_MEMORY,
+    NOWSEAL_DROP_OVERFLOW,  // arrived faster than the nowseal task could take them
+    NOWSEAL_DROP_REASONS,   // how many reasons there are
+} nowseal_drop_t;
+
+// Copies how many messages were dropped for each reason since nowseal_init(). To see them in the log, set
+// CONFIG_LOG_MAXIMUM_LEVEL_DEBUG and call esp_log_level_set("nowseal", ESP_LOG_DEBUG): one line a second at most for
+// each reason.
+esp_err_t nowseal_get_drops(uint32_t counts[NOWSEAL_DROP_REASONS]);
+
 #ifdef __cplusplus
 }
 #endif

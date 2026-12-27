@@ -44,7 +44,7 @@ bool NodeImpl::init(const Secrets& secrets, std::span<const PeerEntry> entries) 
 
 void NodeImpl::receive(const Mac& from, Bytes message, std::uint64_t now) {
     Peer* p = find(from);
-    if (p == nullptr) return;
+    if (p == nullptr) return host_.on_drop(from, Drop::unknown_sender);
     expire(*p, now);
     if (const auto record = parse_record(message)) {
         on_record(*p, *record, now);
@@ -52,6 +52,8 @@ void NodeImpl::receive(const Mac& from, Bytes message, std::uint64_t now) {
         if (piece->type == Type::key_request) on_clear_request(*p, *piece, now);
         if (piece->type == Type::hello) on_clear_hello(*p, *piece, now);
         on_answer(*p, false, *piece, now);
+    } else {
+        drop(*p, Drop::malformed);
     }
 }
 
@@ -179,23 +181,34 @@ void NodeImpl::on_record(Peer& p, const Record& record, std::uint64_t now) {
         p.swap.pending ? p.swap.pending->session.get() : nullptr,
     };
     Buffer plain;
+    Drop reason = Drop::unexpected;
     // More than one can match, because an outsider may choose the sid of a clear Hello.
     for (Session* s : sessions) {
-        if (s == nullptr || s->sid != record.sid || !s->window.fresh(record.counter)) continue;
+        if (s == nullptr || s->sid != record.sid) continue;
+        if (!s->window.fresh(record.counter)) {
+            reason = Drop::repeated;
+            continue;
+        }
         if (!plain) plain = Buffer(record.sealed.size() - kTagSize);
-        if (!plain) return;
-        if (!open(s->rx, record.counter, record.header, record.sealed, plain.bytes())) continue;
+        if (!plain) return drop(p, Drop::no_memory);
+        if (!open(s->rx, record.counter, record.header, record.sealed, plain.bytes())) {
+            reason = Drop::bad_tag;
+            continue;
+        }
         s->window.mark(record.counter);
         on_plaintext(p, *s, record.counter, plain.bytes(), now);
         return;
     }
+    drop(p, reason);
 }
 
 void NodeImpl::on_plaintext(Peer& p, Session& s, std::uint64_t counter, Bytes plain, std::uint64_t now) {
     const auto kind = decode_kind(plain[0]);
     const Bytes content = plain.subspan(1);
-    if (!kind) return;
-    if (!content.empty() && (*kind == Kind::empty || *kind == Kind::ping || *kind == Kind::close)) return;
+    if (!kind) return drop(p, Drop::malformed);
+    if (!content.empty() && (*kind == Kind::empty || *kind == Kind::ping || *kind == Kind::close)) {
+        return drop(p, Drop::malformed);
+    }
     p.last_heard = now;
     p.ping = {};
     if (*kind == Kind::close) {
@@ -244,9 +257,9 @@ void NodeImpl::on_plaintext(Peer& p, Session& s, std::uint64_t counter, Bytes pl
 }
 
 void NodeImpl::on_reliable(Peer& p, Bytes content) {
-    if (!p.receiver) return;
+    if (!p.receiver) return drop(p, Drop::early);
     const auto arrival = p.receiver->on_reliable(content);
-    if (arrival == Receiver::Arrival::dropped) return;
+    if (arrival == Receiver::Arrival::dropped) return drop(p, Drop::early);
     if (arrival == Receiver::Arrival::deliver) {
         host_.on_message(p.mac, content.subspan(4));
         while (const Buffer message = p.receiver->pop()) host_.on_message(p.mac, message.bytes());

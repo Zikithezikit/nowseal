@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- `nowseal_get_drops()` counts the received messages that were dropped, for each of 12 reasons
+- The same reasons in the log at debug level, at most one line a second for each
+
 ## 0.1.0
 
 First release.

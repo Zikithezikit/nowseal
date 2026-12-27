@@ -43,6 +43,14 @@ After the first `idf.py build` the script that writes the list is `managed_compo
 
 The rest of the API is in [nowseal.h](https://github.com/Zikithezikit/nowseal/blob/main/include/nowseal.h), and the settings are under `idf.py menuconfig`.
 
+## If boards do not connect
+
+nowseal drops messages it cannot accept without telling the sender. `nowseal_get_drops()` counts them for each reason, such as a key that does not match the peer list. To see them in the log, set `CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y` in `sdkconfig.defaults` and call this before `nowseal_init()`:
+
+```c
+esp_log_level_set("nowseal", ESP_LOG_DEBUG);
+```
+
 ## Try it on two boards
 
 ```bash

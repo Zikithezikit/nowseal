@@ -1,4 +1,4 @@
-version: "0.1.0"
+version: "0.1.1"
 description: Encrypted, authenticated messages between ESP32 boards, without an access point
 url: https://github.com/Zikithezikit/nowseal
 repository: https://github.com/Zikithezikit/nowseal.git

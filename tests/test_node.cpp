@@ -47,6 +47,7 @@ struct Device final : Host {
         events.push_back(event);
         if (when_event) when_event(peer, event);
     }
+    void on_drop(const Mac&, Drop reason) override { drops.push_back(reason); }
     std::size_t count(Event event) const { return static_cast<std::size_t>(std::ranges::count(events, event)); }
 
     Net& net;
@@ -58,6 +59,7 @@ struct Device final : Host {
     std::unique_ptr<Node> node;
     std::vector<Data> messages;
     std::vector<Event> events;
+    std::vector<Drop> drops;
     std::function<void(const Mac&)> when_message;
     std::function<void(const Mac&, Event)> when_event;
 };
@@ -726,6 +728,57 @@ static void test_randomness() {
     assert(requests[0] == requests[1] && requests[0] != requests[2]);
 }
 
+static void test_drops() {
+    using Drops = std::vector<Drop>;
+    Net net(3);
+    Device &a = net[0], &b = net[1], &other = net[2];
+    net.open(a, b);
+    talk(net, a, b);
+    assert(a.node->swap(b.mac, net.now) == Status::ok);
+    net.run(10);
+    talk(net, a, b);
+    assert(a.drops.empty() && b.drops.empty());  // nothing to report while all is well
+
+    const auto first = [](const Net& n, Type type) { return *std::ranges::find(n.log, type, &Frame::type); };
+    const auto reported = [](Net& n, Device& to, const Frame& frame) {
+        to.drops.clear();
+        n.deliver(frame);
+        return to.drops;
+    };
+    assert(net.send(a, b, "data", Mode::datagram) == Status::ok);
+    const Frame data = net.log.back();
+    net.run(0);
+    assert(reported(net, b, data) == Drops{Drop::repeated});
+    Frame changed = data;
+    changed.bytes[5] = 200;  // a counter that was not used yet
+    assert(reported(net, b, changed) == Drops{Drop::bad_tag});
+    changed.bytes[1] ^= 1;
+    assert(reported(net, b, changed) == Drops{Drop::unexpected});
+    changed.bytes.resize(3);
+    assert(reported(net, b, changed) == Drops{Drop::malformed});
+    changed.from = {2, 9, 9, 9, 9, 9};
+    assert(reported(net, b, changed) == Drops{Drop::unknown_sender});
+    assert(reported(net, a, first(net, Type::reply)) == Drops{Drop::unexpected});
+
+    Frame request = first(net, Type::key_request);
+    request.bytes[1] ^= 1;  // the open session uses the sid
+    request.from = other.mac;
+    assert(reported(net, b, request) == Drops{Drop::wrong_key});
+    request.bytes[6] = 0x99;
+    assert(reported(net, b, request) == Drops{Drop::wrong_suite});
+
+    // Nobody answers the Hellos of these with a session, because no Proof arrives.
+    Net many(7);
+    many.filter = [](Frame& f) { return f.type() != Type::record; };
+    for (std::size_t i = 1; i < 7; ++i) assert(many.connect(many[i], many[0]) == Status::ok);
+    many.run(0);
+    assert((many[0].drops == Drops{Drop::busy, Drop::busy}));
+    Frame hello = first(many, Type::hello);
+    assert(reported(many, many[0], hello).empty());  // a repeat is answered with the same Reply
+    hello.bytes[7] ^= 1;
+    assert(reported(many, many[0], hello) == Drops{Drop::bad_cookie});
+}
+
 int main() {
     assert(crypto_init());
     test_handshake_steps();
@@ -748,4 +801,5 @@ int main() {
     test_lost_session_keeps_messages();
     test_create();
     test_randomness();
+    test_drops();
 }

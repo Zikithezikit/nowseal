@@ -25,6 +25,21 @@ struct PeerEntry {
 };
 
 enum class Event : std::uint8_t { connected, connect_failed, disconnected, closed, keys_swapped, swap_failed };
+// Why a message from outside was ignored. nowseal.h explains each one.
+enum class Drop : std::uint8_t {
+    malformed,
+    unknown_sender,
+    wrong_key,
+    wrong_suite,
+    bad_cookie,
+    bad_tag,
+    repeated,
+    unexpected,
+    early,
+    busy,
+    no_memory,
+    overflow,
+};
 enum class Mode : std::uint8_t { datagram, reliable };
 enum class Status : std::uint8_t { ok, unknown_peer, not_connected, queue_full, too_long, no_memory, busy };
 
@@ -62,6 +77,8 @@ public:
     // The callbacks may call the public functions of Node.
     virtual void on_message(const Mac& from, Bytes data) = 0;
     virtual void on_event(const Mac& peer, Event event) = 0;
+    // Only for diagnosis, and must not call Node. The sender address may be forged.
+    virtual void on_drop(const Mac& /*from*/, Drop /*reason*/) {}
 };
 
 struct Secrets {

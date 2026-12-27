@@ -59,6 +59,7 @@ State* g_state;
 // Not part of the state, because callers may still wait while nowseal stops.
 std::atomic<int> g_in_driver;
 std::atomic<int> g_timeouts;
+std::atomic<std::uint32_t> g_overflow;
 StaticSemaphore_t g_sent_memory;
 const SemaphoreHandle_t g_sent = xSemaphoreCreateBinaryStatic(&g_sent_memory);
 
@@ -73,7 +74,7 @@ void on_frame(void* buffer, wifi_promiscuous_pkt_type_t type) {
         std::memcmp(frame + kCategory, kVendorAction.data(), kVendorAction.size()) != 0) {
         return;
     }
-    xMessageBufferSend(g_state->queue, frame + kSender, size - kSender - kFcsSize, 0);
+    if (xMessageBufferSend(g_state->queue, frame + kSender, size - kSender - kFcsSize, 0) == 0) ++g_overflow;
     xTaskNotifyGive(g_state->task);
 }
 
@@ -138,6 +139,7 @@ esp_err_t listen(TaskHandle_t task) {
     g_state->task = task;
     g_in_driver = 0;
     g_timeouts = 0;
+    g_overflow = 0;
     esp_wifi_get_promiscuous(&g_state->was_promiscuous);
     esp_wifi_get_promiscuous_filter(&g_state->old_filter);
     g_state->listening = true;
@@ -179,6 +181,8 @@ Received receive() {
     std::copy_n(frame.begin(), received.from.size(), received.from.begin());
     return received;
 }
+
+std::uint32_t take_overflow() { return g_overflow.exchange(0); }
 
 void send(const Mac& to, Bytes message) {
     auto& frame = g_state->outgoing;

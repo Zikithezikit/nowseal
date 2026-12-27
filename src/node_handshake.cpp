@@ -93,13 +93,16 @@ void NodeImpl::fail_swap(Peer& p, std::uint64_t now) {
 }
 
 void NodeImpl::on_answer(Peer& p, bool swapping, const Piece& piece, std::uint64_t now) {
+    if (piece.type != Type::key_reply && piece.type != Type::reply) return;
     Attempt* a = p.track(swapping).attempt.get();
-    if (a == nullptr || a->session || a->sid != piece.sid) return;
+    if (a == nullptr || a->session || a->sid != piece.sid || (piece.type == Type::reply && !a->hello)) {
+        return drop(p, Drop::unexpected);
+    }
     const std::size_t size = message_size(piece.type, a->suite);
     if (piece.type == Type::key_reply) {
         if (Buffer message = a->key_reply.add(piece, size, now)) on_key_reply(p, swapping, *a, message.bytes(), now);
-    } else if (piece.type == Type::reply && a->hello) {
-        if (Buffer message = a->reply.add(piece, size, now)) on_reply(p, swapping, *a, message, now);
+    } else if (Buffer message = a->reply.add(piece, size, now)) {
+        on_reply(p, swapping, *a, message, now);
     }
 }
 
@@ -115,7 +118,7 @@ void NodeImpl::on_key_reply(Peer& p, bool swapping, Attempt& a, Bytes message, s
 
     if (!a.hello) {
         Buffer hello(message_size(Type::hello, a.suite));
-        if (!hello) return;
+        if (!hello) return drop(p, Drop::no_memory);
         a.secrets.emplace();
         if (!a.secrets->start(a.suite, a.sid, own_ek(), p.ek.bytes(), random_, hello.bytes())) {
             a.secrets.reset();
@@ -133,9 +136,9 @@ void NodeImpl::on_key_reply(Peer& p, bool swapping, Attempt& a, Bytes message, s
 
 void NodeImpl::on_reply(Peer& p, bool swapping, Attempt& a, Buffer& message, std::uint64_t now) {
     TrafficKeys keys;
-    if (!a.secrets->finish(message.bytes(), dk_.bytes(), keys)) return;
+    if (!a.secrets->finish(message.bytes(), dk_.bytes(), keys)) return drop(p, Drop::bad_tag);
     a.session = make<Session>(a.sid, a.suite, true, keys, timing_.reassembly);
-    if (!a.session) return;
+    if (!a.session) return drop(p, Drop::no_memory);
     a.secrets.reset();
     a.hello = {};
     a.deadline = now + timing_.pending;
@@ -169,7 +172,10 @@ bool NodeImpl::valid_cookie(const Peer& p, Suite suite, const Sid& sid, Bytes co
 }
 
 bool NodeImpl::store_key(Peer& p, Bytes ek) {
-    if (!equal_ct(sha256({ek}), p.hash) || !kem::check_ek(config_.suite.identity, ek)) return false;
+    if (!equal_ct(sha256({ek}), p.hash) || !kem::check_ek(config_.suite.identity, ek)) {
+        drop(p, Drop::wrong_key);
+        return false;
+    }
     std::ranges::copy(ek, p.ek.bytes().begin());
     p.has_ek = true;
     return true;
@@ -181,11 +187,12 @@ bool NodeImpl::accepts(const std::optional<Suite>& suite) const {
 }
 
 void NodeImpl::on_clear_request(Peer& p, const Piece& piece, std::uint64_t now) {
-    if (ignores_attempts(p, false) || sid_in_use(p, piece.sid)) return;
+    if (ignores_attempts(p, false)) return drop(p, Drop::busy);
+    if (sid_in_use(p, piece.sid)) return drop(p, Drop::repeated);
     std::size_t size = 0;
     if (piece.part == 0) {
         const auto suite = decode_suite(piece.data[0]);
-        if (!accepts(suite)) return;
+        if (!accepts(suite)) return drop(p, Drop::wrong_suite);
         size = message_size(Type::key_request, *suite);
     }
     const Buffer message = p.inbox->request.add(piece, size, now);
@@ -194,12 +201,17 @@ void NodeImpl::on_clear_request(Peer& p, const Piece& piece, std::uint64_t now) 
 }
 
 void NodeImpl::on_clear_hello(Peer& p, const Piece& piece, std::uint64_t now) {
-    if (ignores_attempts(p, false) || sid_in_use(p, piece.sid) || !p.has_ek) return;
+    if (ignores_attempts(p, false)) return drop(p, Drop::busy);
+    if (sid_in_use(p, piece.sid)) return drop(p, Drop::repeated);
+    if (!p.has_ek) return drop(p, Drop::bad_cookie);
     std::size_t size = 0;
     if (piece.part == 0) {
         const auto suite = decode_suite(piece.data[0]);
-        if (!accepts(suite) || piece.data.size() != kPieceSize) return;
-        if (!valid_cookie(p, *suite, piece.sid, piece.data.subspan(1, kCookieSize), now)) return;
+        if (!accepts(suite)) return drop(p, Drop::wrong_suite);
+        if (piece.data.size() != kPieceSize) return drop(p, Drop::malformed);
+        if (!valid_cookie(p, *suite, piece.sid, piece.data.subspan(1, kCookieSize), now)) {
+            return drop(p, Drop::bad_cookie);
+        }
         if (!welcome(p, piece.sid, hello_digest(piece.data), now)) return;
         size = message_size(Type::hello, *suite);
     }
@@ -227,12 +239,18 @@ void NodeImpl::on_clear_hello(Peer& p, const Piece& piece, std::uint64_t now) {
 bool NodeImpl::welcome(Peer& p, const Sid& sid, std::uint64_t digest, std::uint64_t now) {
     for (const RecentHello& hello : recent_) {
         if (hello.digest != digest || now >= hello.expires) continue;
-        if (has_sid(p.clear.pending, sid) && p.clear.pending->digest == digest) send_stored_reply(p, false, now);
+        if (has_sid(p.clear.pending, sid) && p.clear.pending->digest == digest) {
+            send_stored_reply(p, false, now);
+        } else {
+            drop(p, Drop::repeated);
+        }
         return false;
     }
     const Peer* replaced = full_slot(p);
-    if (replaced != nullptr && now < replaced->clear.pending->opened + timing_.hold) return false;
-    return p.work.ready(now) && work_.ready(now);
+    const bool held = replaced != nullptr && now < replaced->clear.pending->opened + timing_.hold;
+    if (!held && p.work.ready(now) && work_.ready(now)) return true;
+    drop(p, Drop::busy);
+    return false;
 }
 
 Peer* NodeImpl::full_slot(Peer& p) {
@@ -250,19 +268,27 @@ Peer* NodeImpl::full_slot(Peer& p) {
 std::unique_ptr<Pending> NodeImpl::answer_hello(Peer& p, const Sid& sid, Buffer& message, std::uint64_t now) {
     const Suite suite = *decode_suite(message.bytes()[0]);
     auto pending = make<Pending>(Pending{sid, 0, now, {}, Buffer(message_size(Type::reply, suite)), nullptr});
-    if (!pending || !pending->reply) return nullptr;
+    if (!pending || !pending->reply) {
+        drop(p, Drop::no_memory);
+        return nullptr;
+    }
     reseed();
     TrafficKeys keys;
     if (!respond(sid, p.ek.bytes(), own_ek(), dk_.bytes(), message.bytes(), random_, pending->reply.bytes(), keys)) {
+        drop(p, Drop::bad_tag);
         return nullptr;
     }
     pending->session = make<Session>(sid, suite, false, keys, timing_.reassembly);
-    return pending->session ? std::move(pending) : nullptr;
+    if (!pending->session) {
+        drop(p, Drop::no_memory);
+        return nullptr;
+    }
+    return pending;
 }
 
 void NodeImpl::on_swap(Peer& p, Bytes content, std::uint64_t counter, std::uint64_t now) {
     const auto piece = parse_piece(content);
-    if (!piece) return;
+    if (!piece) return drop(p, Drop::malformed);
     if (piece->type == Type::key_request) on_swap_request(p, *piece, counter, now);
     if (piece->type == Type::hello) on_swap_hello(p, *piece, counter, now);
     on_answer(p, true, *piece, now);
@@ -270,14 +296,17 @@ void NodeImpl::on_swap(Peer& p, Bytes content, std::uint64_t counter, std::uint6
 
 void NodeImpl::on_swap_request(Peer& p, const Piece& piece, std::uint64_t counter, std::uint64_t now) {
     Session& s = *p.current;
-    if (ignores_attempts(p, true)) return;
+    if (ignores_attempts(p, true)) return drop(p, Drop::busy);
     const bool known = s.swap_sid == piece.sid;
-    if (!known && ((s.swap_sid && counter < s.swap_floor) || sid_in_use(p, piece.sid))) return;
+    if (!known && ((s.swap_sid && counter < s.swap_floor) || sid_in_use(p, piece.sid))) {
+        return drop(p, Drop::repeated);
+    }
     if (known) s.swap_floor = std::min(s.swap_floor, counter);
 
     const std::size_t size = message_size(Type::key_request, s.suite);
     const Buffer message = s.inbox.request.add(piece, size, now);
-    if (!message || message.bytes()[0] != encode_suite(s.suite)) return;
+    if (!message) return;
+    if (message.bytes()[0] != encode_suite(s.suite)) return drop(p, Drop::wrong_suite);
     if (!store_key(p, message.bytes().subspan(1))) return;
     if (!known) {
         s.swap_sid = piece.sid;
@@ -291,14 +320,16 @@ void NodeImpl::on_swap_request(Peer& p, const Piece& piece, std::uint64_t counte
 
 void NodeImpl::on_swap_hello(Peer& p, const Piece& piece, std::uint64_t counter, std::uint64_t now) {
     Session& s = *p.current;
-    if (ignores_attempts(p, true) || s.swap_sid != piece.sid) return;
+    if (ignores_attempts(p, true)) return drop(p, Drop::busy);
+    if (s.swap_sid != piece.sid) return drop(p, Drop::unexpected);
     s.swap_floor = std::min(s.swap_floor, counter);
     if (s.swap_answered) {
         if (piece.part == 0 && p.swap.pending) send_stored_reply(p, true, now);
         return;
     }
     Buffer message = s.inbox.hello.add(piece, message_size(Type::hello, s.suite), now);
-    if (!message || message.bytes()[0] != encode_suite(s.suite)) return;
+    if (!message) return;
+    if (message.bytes()[0] != encode_suite(s.suite)) return drop(p, Drop::wrong_suite);
     p.swap.pending = answer_hello(p, piece.sid, message, now);
     if (!p.swap.pending) return;
     s.swap_answered = true;

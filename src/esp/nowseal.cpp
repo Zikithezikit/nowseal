@@ -2,7 +2,9 @@
 #include "nowseal.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cinttypes>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -86,7 +88,68 @@ public:
     void on_event(const Mac& peer, Event event) override {
         if (const auto cb = g_event_cb.load()) cb(peer.data(), static_cast<nowseal_event_t>(event));
     }
+    void on_drop(const Mac& from, Drop reason) override {
+        if (count_drops(reason, 1)) {
+            ESP_LOGD(kTag, "dropped from " MACSTR ": %s, %" PRIu32 " so far", MAC2STR(from), name(reason),
+                     drops_[index(reason)].count);
+        }
+    }
+    void on_overflow(std::uint32_t frames) {
+        if (count_drops(Drop::overflow, frames)) {
+            ESP_LOGD(kTag, "dropped: %s, %" PRIu32 " so far", name(Drop::overflow),
+                     drops_[index(Drop::overflow)].count);
+        }
+    }
+    void copy_drops(std::uint32_t* counts) const {
+        for (const DropCount& drop : drops_) *counts++ = drop.count;
+    }
+
+private:
+    struct DropCount {
+        std::uint32_t count = 0;
+        std::uint64_t next_log = 0;
+    };
+
+    static std::size_t index(Drop reason) { return static_cast<std::size_t>(reason); }
+    static const char* name(Drop reason) {
+        static constexpr std::array<const char*, NOWSEAL_DROP_REASONS> kNames = {"malformed",
+                                                                                 "sender not on the peer list",
+                                                                                 "key does not match the peer list",
+                                                                                 "strength not accepted",
+                                                                                 "bad cookie",
+                                                                                 "bad tag",
+                                                                                 "repeated",
+                                                                                 "unexpected",
+                                                                                 "too early",
+                                                                                 "busy",
+                                                                                 "no memory",
+                                                                                 "receive queue full"};
+        return kNames[index(reason)];
+    }
+    // True once a second for each reason, so that nobody can flood the log.
+    bool count_drops(Drop reason, std::uint32_t frames) {
+        DropCount& drop = drops_[index(reason)];
+        drop.count += frames;
+        const std::uint64_t now = now_ms();
+        if (now < drop.next_log) return false;
+        drop.next_log = now + 1000;
+        return true;
+    }
+
+    std::array<DropCount, NOWSEAL_DROP_REASONS> drops_;
 };
+static_assert(static_cast<int>(Drop::malformed) == NOWSEAL_DROP_MALFORMED &&
+              static_cast<int>(Drop::unknown_sender) == NOWSEAL_DROP_UNKNOWN_SENDER &&
+              static_cast<int>(Drop::wrong_key) == NOWSEAL_DROP_WRONG_KEY &&
+              static_cast<int>(Drop::wrong_suite) == NOWSEAL_DROP_WRONG_SUITE &&
+              static_cast<int>(Drop::bad_cookie) == NOWSEAL_DROP_BAD_COOKIE &&
+              static_cast<int>(Drop::bad_tag) == NOWSEAL_DROP_BAD_TAG &&
+              static_cast<int>(Drop::repeated) == NOWSEAL_DROP_REPEATED &&
+              static_cast<int>(Drop::unexpected) == NOWSEAL_DROP_UNEXPECTED &&
+              static_cast<int>(Drop::early) == NOWSEAL_DROP_EARLY &&
+              static_cast<int>(Drop::busy) == NOWSEAL_DROP_BUSY &&
+              static_cast<int>(Drop::no_memory) == NOWSEAL_DROP_NO_MEMORY &&
+              static_cast<int>(Drop::overflow) == NOWSEAL_DROP_OVERFLOW);
 static_assert(static_cast<int>(Event::connected) == NOWSEAL_CONNECTED &&
               static_cast<int>(Event::connect_failed) == NOWSEAL_CONNECT_FAILED &&
               static_cast<int>(Event::disconnected) == NOWSEAL_DISCONNECTED &&
@@ -128,6 +191,7 @@ public:
     }
 
     Node& node() { return *node_; }
+    const EspHost& host() const { return host_; }
 
     // Runs f in the task and waits for it. Only one caller at a time.
     template <typename F>
@@ -182,6 +246,7 @@ private:
             // One frame per round, so that a flood of frames cannot keep API calls and timers waiting.
             const radio::Received received = radio::receive();
             if (!received.message.empty()) node_->receive(received.from, received.message, now_ms());
+            if (const std::uint32_t frames = radio::take_overflow()) host_.on_overflow(frames);
             const std::uint64_t next = node_->poll(now_ms());
             if (received.message.empty()) ulTaskNotifyTake(pdTRUE, ticks_until(next));
         }
@@ -325,6 +390,14 @@ esp_err_t nowseal_get_peers(uint8_t macs[][6], size_t* count) {
         const std::size_t copied = std::min(*count, node.peer_count());
         for (std::size_t i = 0; i < copied; ++i) std::ranges::copy(node.peer(i), macs[i]);
         *count = node.peer_count();
+        return ESP_OK;
+    });
+}
+
+esp_err_t nowseal_get_drops(uint32_t counts[NOWSEAL_DROP_REASONS]) {
+    if (counts == nullptr) return ESP_ERR_INVALID_ARG;
+    return with_node([&](Node&) {
+        g_service->host().copy_drops(counts);
         return ESP_OK;
     });
 }

@@ -33,6 +33,7 @@ private:
     MutBytes content_space() { return std::span(out_).subspan(kRecordHeaderSize + 1); }
 
     Peer* find(const Mac& mac);
+    void drop(const Peer& p, Drop reason) { host_.on_drop(p.mac, reason); }
 
     // Until the first session has its Answer, records already go out under its keys.
     static Session* sending_session(Peer& p);

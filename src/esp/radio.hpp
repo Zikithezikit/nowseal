@@ -22,6 +22,8 @@ void stop();
 
 Mac own_mac();
 Received receive();
+// Frames lost since the last call, because they arrived faster than the nowseal task could take them.
+std::uint32_t take_overflow();
 void send(const Mac& to, Bytes message);
 // The driver has enough frames for now. A caller outside the nowseal task can wait until one is sent.
 bool busy();

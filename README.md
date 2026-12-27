@@ -8,10 +8,10 @@ ESP-NOW can encrypt too, but you have to put the same keys on every board yourse
 
 ## Use it
 
-You need ESP-IDF 6.1 or later. Clone nowseal into the `components` folder of your project:
+You need ESP-IDF 6.1 or later. In your project folder:
 
 ```bash
-git clone https://github.com/Zikithezikit/nowseal.git components/nowseal
+idf.py add-dependency "zikithezikit/nowseal^0.1.0"
 ```
 
 ```c
@@ -26,7 +26,7 @@ nowseal_send(peer, "21.5", 4, NOWSEAL_DATAGRAM);     // fast, may get lost
 nowseal_send(peer, "unlock", 6, NOWSEAL_RELIABLE);   // repeated until confirmed, in order
 ```
 
-Your project also needs a flash partition for the list of boards. Copy [partitions.csv](examples/hello/partitions.csv) into it, or add this line to your own table:
+Your project also needs a flash partition for the list of boards. Copy [partitions.csv](https://github.com/Zikithezikit/nowseal/blob/main/examples/hello/partitions.csv) into it, or add this line to your own table:
 
 ```
 nowseal, data, 0x40, , 0x1000, encrypted
@@ -39,29 +39,30 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 ```
 
-The script that writes the list is `components/nowseal/tools/provision.py`. It does not work on a board that has flash encryption on, and nowseal has not been tested with flash encryption.
+After the first `idf.py build` the script that writes the list is `managed_components/zikithezikit__nowseal/tools/provision.py`. It does not work on a board that has flash encryption on, and nowseal has not been tested with flash encryption.
 
-The rest of the API is in [nowseal.h](include/nowseal.h), and the settings are under `idf.py menuconfig`.
+The rest of the API is in [nowseal.h](https://github.com/Zikithezikit/nowseal/blob/main/include/nowseal.h), and the settings are under `idf.py menuconfig`.
 
 ## Try it on two boards
 
-The example is set up for the ESP32-S3. For another chip run `idf.py set-target esp32c6` (or `esp32` and so on) first. Your ports may have other names, such as `/dev/ttyUSB0`.
-
 ```bash
-cd examples/hello
+idf.py create-project-from-example "zikithezikit/nowseal^0.1.0:hello"
+cd hello
 idf.py build
 idf.py -p /dev/ttyACM0 flash
 idf.py -p /dev/ttyACM1 flash
-python ../../tools/provision.py /dev/ttyACM0 /dev/ttyACM1
+python managed_components/zikithezikit__nowseal/tools/provision.py /dev/ttyACM0 /dev/ttyACM1
 idf.py -p /dev/ttyACM0 monitor
 ```
+
+The example is set up for the ESP32-S3. For another chip run `idf.py set-target esp32c6` (or `esp32` and so on) before the build. Your ports may have other names, such as `/dev/ttyUSB0`.
 
 `provision.py` reads the identity of each board and writes the full list to all of them.
 
 ## Documents
 
-- [How nowseal works](docs/how-nowseal-works.pdf), a short illustrated guide
-- [Specification](docs/nowseal-specification.pdf), every message, rule and limit
+- [How nowseal works](https://github.com/Zikithezikit/nowseal/blob/main/docs/how-nowseal-works.pdf), a short illustrated guide
+- [Specification](https://github.com/Zikithezikit/nowseal/blob/main/docs/nowseal-specification.pdf), every message, rule and limit
 
 ## Tests
 

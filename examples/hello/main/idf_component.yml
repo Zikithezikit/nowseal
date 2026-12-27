@@ -1,0 +1,4 @@
+dependencies:
+  zikithezikit/nowseal:
+    version: "^0.1.0"
+    override_path: ../../..  # the copy in this repository, ignored once the example is downloaded from the registry

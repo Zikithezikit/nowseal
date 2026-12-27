@@ -1,13 +1,19 @@
 version: "0.1.0"
 description: Encrypted, authenticated messages between ESP32 boards, without an access point
 url: https://github.com/Zikithezikit/nowseal
+repository: https://github.com/Zikithezikit/nowseal.git
+documentation: https://github.com/Zikithezikit/nowseal/blob/main/docs/how-nowseal-works.pdf
+issues: https://github.com/Zikithezikit/nowseal/issues
 license: MIT
+tags: [wifi, wireless, security, encryption, esp-now, post-quantum, ml-kem, peer-to-peer]
 targets: [esp32, esp32s2, esp32s3, esp32c2, esp32c3, esp32c5, esp32c6, esp32c61]
 files:
   use_gitignore: true
   exclude:
+    - .git/**/*  # use_gitignore turns off the usual exceptions
     - .clang-format
     - .gitignore
+    - .github/**/*
     - docs/**/*
     - tests/**/*
 dependencies:
